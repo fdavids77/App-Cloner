@@ -1,5 +1,9 @@
 #!/bin/bash
-# clone-factory.sh — Universal Android App Cloner v2.3
+# clone-factory.sh — Universal Android App Cloner v2.4
+#
+# v2.4 fix:
+#   - Restored --start <N> flag for clone range (e.g. --start 8 --count 3
+#     builds clones 8, 9, 10). Was present in v1.5, lost in v2.x rewrite.
 #
 # v2.3 additions:
 #   - --rewrite-string-literals: opt-in post-decompile pass that rewrites
@@ -26,6 +30,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_NAME=""
 INPUT_FILE=""
 CLONE_COUNT=6
+START_NUM=1
 DO_INSTALL=false
 PRIVATE_SPACE_USER=""
 DRY_RUN=false
@@ -48,6 +53,7 @@ while [[ $# -gt 0 ]]; do
     --app)           APP_NAME="$2"; shift 2 ;;
     --input)         INPUT_FILE="$(realpath "$2")"; shift 2 ;;
     --count)         CLONE_COUNT="$2"; shift 2 ;;
+    --start)         START_NUM="$2"; shift 2 ;;
     --install)       DO_INSTALL=true; shift ;;
     --private-space) PRIVATE_SPACE_USER="$2"; shift 2 ;;
     --dry-run)       DRY_RUN=true; shift ;;
@@ -56,7 +62,7 @@ while [[ $# -gt 0 ]]; do
     --key-alias)     KEY_ALIAS="$2"; shift 2 ;;
     --key-pass)      KEY_PASS="$2"; shift 2 ;;
     --help|-h)
-      echo "Usage: $0 --app <name> --input <file> --count <n> [--install] [--private-space <uid>] [--dry-run] [--rewrite-string-literals]"
+      echo "Usage: $0 --app <name> --input <file> --count <n> [--start <n>] [--install] [--private-space <uid>] [--dry-run] [--rewrite-string-literals]"
       exit 0 ;;
     *) error "Unknown argument: $1" ;;
   esac
@@ -218,21 +224,22 @@ install_clone() {
 # ── Main ──────────────────────────────────────────────────────────────────────
 echo ""
 echo "╔══════════════════════════════════════════╗"
-echo "║       Clone Factory v2.3                ║"
+echo "║       Clone Factory v2.4                ║"
 echo "╚══════════════════════════════════════════╝"
 echo "  App:     $APP_NAME"
 echo "  Package: $ORIG_PKG"
 echo "  Version: $VERSION"
-echo "  Clones:  $CLONE_COUNT"
+echo "  Clones:  $CLONE_COUNT (starting at $START_NUM)"
 [ "$DO_INSTALL" = true ]    && echo "  Install: yes"
 [ -n "$PRIVATE_SPACE_USER" ] && echo "  PS User: $PRIVATE_SPACE_USER"
 [ "$DRY_RUN" = true ]       && echo "  Mode:    DRY RUN"
 [ "$REWRITE_STRING_LITERALS" = true ] && echo "  Smali:   targeted const-string rewrite enabled"
 echo ""
 
-log "Building $CLONE_COUNT clones..."
+END_NUM=$(( START_NUM + CLONE_COUNT - 1 ))
+log "Building clones $START_NUM–$END_NUM ($CLONE_COUNT total)..."
 echo ""
-for i in $(seq 1 "$CLONE_COUNT"); do
+for i in $(seq "$START_NUM" "$END_NUM"); do
   build_clone "$i"
 done
 
@@ -242,7 +249,7 @@ if [ "$DO_INSTALL" = true ]; then
   if ! adb devices | grep -q "device$"; then
     warn "No device connected — skipping install"
   else
-    for i in $(seq 1 "$CLONE_COUNT"); do
+    for i in $(seq "$START_NUM" "$END_NUM"); do
       local_apk="$OUTPUT_DIR/$APP_NAME/${APP_NAME}_clone${i}_signed.apk"
       [ -f "$local_apk" ] && install_clone "$local_apk" "$i"
     done
