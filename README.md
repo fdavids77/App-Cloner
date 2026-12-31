@@ -2,285 +2,225 @@
 
 Universal APK clone builder — creates multiple uniquely-packaged copies of any Android app so they can be installed side-by-side on the same device. Built for rooted Pixel devices with Private Space support.
 
-Tested with **WhatsApp**, **WhatsApp Business**, and **Tinder**. Works with any split APK (XAPK/APKM/APKS) or pre-merged APK.
+Tested with **WhatsApp**, **WhatsApp Business**, and **Tinder**. Works with any split APK (XAPK/APKM) or pre-merged APK.
 
-## Features
+## Quick Start
 
-- **Multi-format input** — `.xapk`, `.apkm`, `.apks`, or pre-merged `.apk`
-- **Batch cloning** — build 1–20 clones in a single run with `--start`/`--count` ranges
-- **Parallel builds** — `--parallel` for concurrent clone builds (configurable worker count)
-- **Resume on failure** — `--resume` skips clones that already exist
-- **Dry-run validation** — `--dry-run` tests the full pipeline without building
-- **Version detection** — extracts and logs `versionName`/`versionCode` from the source APK
-- **Changelog** — persistent build log at `logs/changelog.log`
-- **Auto-download helper** — `--download` gives you direct APKMirror/APKPure links with a local cache
-- **Error handling** — trap-based cleanup, per-clone error isolation, per-clone build logs
-- **Private Space install** — `--private-space` pushes to user 10 via root
+```bash
+# 1. Set up tools (one-time)
+./prepare.sh
+
+# 2. Build clones
+./clone-factory.sh --app whatsapp --input WhatsApp.xapk --count 7
+```
+
+Signed APKs land in `output/<app>/`.
 
 ## Requirements
 
-```bash
-# Core (all required)
-sudo apt install default-jdk apktool zipalign apksigner python3
+- **Linux** (tested on WSL2 Kali and native Debian/Ubuntu)
+- **Java JDK** (`default-jdk`)
+- **apktool** (downloaded by `prepare.sh` if missing)
+- **zipalign** and **apksigner** (from `android-sdk-build-tools` or standalone)
+- **aapt** (for package/version detection)
+- **python3** (for app-specific smali patches)
+- **adb** (only needed with `--install` / `--private-space`)
 
-# Optional
-sudo apt install aapt    # faster version detection (apktool fallback otherwise)
-sudo apt install adb     # only needed with --install / --private-space
-```
-
-[APKEditor.jar](https://github.com/REAndroid/APKEditor/releases) is downloaded automatically by `prepare.sh` (with integrity validation as of v2.2). If you want to install it manually, place it in one of:
-- Same directory as `clone-factory.sh`
-- `~/APKEditor.jar`
-- `~/tools/APKEditor.jar`
-
-Only needed when input is a split APK (`.xapk`/`.apkm`/`.apks`). Not needed for pre-merged `.apk` input.
+Run `./prepare.sh` to install everything automatically, including APKEditor.jar for split APK merging.
 
 ## Usage
 
 ```
-./clone-factory.sh <input_file|--download APP> <count> [options]
+./clone-factory.sh --app <name> --input <file> --count <n> [options]
 ```
 
-### Options
+### Required Flags
 
 | Flag | Description |
 |------|-------------|
-| `--start N` | Start clone numbering at N (default: 1) |
-| `--install` | ADB install each clone after building |
-| `--private-space` | Install to Private Space (user 10, requires root) |
-| `--dry-run` | Validate the pipeline without building |
-| `--parallel [N]` | Build clones concurrently (default: 4 workers) |
-| `--resume` | Skip clones whose output APK already exists |
-| `--verbose` | Show full apktool/apksigner output |
-| `--quiet` | Suppress all output except errors and summary |
-| `--download APP` | Show download links for `whatsapp`, `whatsapp-business`, `tinder` |
+| `--app <name>` | Label for this build (used in output filenames and directory names, e.g. `whatsapp`, `tinder`) |
+| `--input <file>` | Path to source `.xapk`, `.apkm`, or `.apk` file |
+
+### Optional Flags
+
+| Flag | Description |
+|------|-------------|
+| `--count <n>` | Number of clones to build (default: 6) |
+| `--start <n>` | Start clone numbering at N (default: 1). Use this to extend an existing set without rebuilding |
+| `--install` | ADB-install each clone after building |
+| `--private-space <uid>` | Install to Private Space user (typically `10`, requires root) |
+| `--dry-run` | Print what would be built without actually building |
+| `--rewrite-string-literals` | Rewrite hardcoded package-name strings in smali (see WhatsApp notes below) |
+| `--keystore <path>` | Custom signing keystore (default: `my.keystore` in script dir) |
+| `--key-alias <alias>` | Keystore alias (default: `wakey`) |
+| `--key-pass <pass>` | Keystore password (default: `yourpassword`) |
 
 ### Examples
 
 ```bash
-# Basic: 7 WhatsApp clones
-./clone-factory.sh whatsapp.xapk 7
+# Build 7 WhatsApp clones (clone1–clone7)
+./clone-factory.sh --app whatsapp --input WhatsApp.xapk --count 7
 
-# Continue from clone8 using existing merged APK
-./clone-factory.sh WhatsApp_merged.apk 3 --start 8
+# Build clones 8, 9, 10 using an existing merged APK
+./clone-factory.sh --app whatsapp --input WhatsApp_merged.apk --start 8 --count 3
 
-# WhatsApp Business with auto-install
-./clone-factory.sh WhatsAppBusiness.xapk 4 --install
+# WhatsApp with the const-string rewrite (required for WA 2.26.20.72+)
+./clone-factory.sh --app whatsapp --input WhatsApp.xapk --count 3 --rewrite-string-literals
 
-# Tinder to Private Space
-./clone-factory.sh tinder.xapk 3 --install --private-space
+# WhatsApp Business
+./clone-factory.sh --app whatsapp_business --input WhatsAppBusiness.xapk --count 4
 
-# Validate before building
-./clone-factory.sh whatsapp.xapk 7 --dry-run
+# Tinder — build and install to main profile
+./clone-factory.sh --app tinder --input tinder.xapk --count 3 --install
 
-# Parallel build (4 workers)
-./clone-factory.sh whatsapp.xapk 7 --parallel
+# Tinder — build and install to Private Space (user 10)
+./clone-factory.sh --app tinder --input tinder.xapk --count 3 --install --private-space 10
 
-# Retry only failed/missing clones
-./clone-factory.sh whatsapp.xapk 7 --resume
-
-# Download helper
-./clone-factory.sh --download whatsapp 5
+# Dry run — validate without building
+./clone-factory.sh --app whatsapp --input WhatsApp.xapk --count 7 --dry-run
 ```
 
 ## How It Works
 
-1. **Merges split APKs** via APKEditor (skipped for `.apk` input; reuses `*_merged.apk` if present)
-2. **Decompiles** with `apktool d` (fresh decompile per clone)
-3. **Patches AndroidManifest.xml:**
-   - Renames `package` attribute to `com.original.clone1`
+1. **Extract** — unzips XAPK/APKM to get the split APKs (skipped for `.apk` input)
+2. **Merge** — combines splits into a single APK via [APKEditor](https://github.com/REAndroid/APKEditor)
+3. **Decompile** — `apktool d` on the merged APK (fresh decompile per clone to avoid cross-contamination)
+4. **Patch AndroidManifest.xml:**
+   - Renames `package` to `com.original.cloneN`
    - Renames all `android:authorities` to match
    - Deletes `<permission>` declarations (prevents `INSTALL_FAILED_DUPLICATE_PERMISSION`)
-   - Renames remaining permission references
-   - Sets `android:extractNativeLibs="true"` (required for merged split APKs)
-   - Removes `requiredSplitTypes`/`splitTypes` attributes
-   - Strips Samsung multiwindow library/permission declarations
-4. **Patches Smali** — auto-detects and neutralises `SecurePendingIntent` throws
-5. **Rebuilds** with `apktool b`
-6. **Injects `.so` files uncompressed** via `zip -0` (multi-ABI: arm64-v8a, armeabi-v7a, x86_64, x86)
-7. **Aligns and signs** with `zipalign` + `apksigner` (keystore auto-generated on first run)
-8. **Optionally installs** via ADB to main profile or Private Space
+   - Sets `android:extractNativeLibs="true"`
+   - Removes `requiredSplitTypes` / `splitTypes` attributes
+   - Strips Samsung multiwindow declarations
+   - Strips unknown hex `foregroundServiceType` values (apktool 3.x compat)
+5. **Patch apktool.yml** — updates `packageId` to the new package name
+6. **Widen DUMMYVAL attrs** — fixes apktool 3.x `aapt2 link` failures on guessed attribute formats
+7. **Apply app-specific patches** — runs `patches/<app>.py` if present (e.g. WhatsApp SecurePendingIntent fix)
+8. **Rewrite string literals** (opt-in) — targeted `const-string` rename for hardcoded `setPackage()` calls
+9. **Rebuild** — `apktool b` produces an unsigned APK
+10. **Fix native libs** — removes compressed `.so` files and re-adds them uncompressed via `zip -0` (all ABIs)
+11. **Align + sign** — `zipalign` then `apksigner` with the project keystore
+12. **Install** (optional) — ADB push to main profile or Private Space
+
+## App-Specific Patches
+
+Patch scripts live in `patches/` and run automatically when their filename matches the `--app` name.
+
+| File | App | What it does |
+|------|-----|-------------|
+| `whatsapp.py` | WhatsApp | Neutralises `SecurePendingIntent` throw blocks in smali |
+| `whatsapp_business.py` | WhatsApp Business | Symlink to `whatsapp.py` (same patches) |
+| `rewrite_string_literals.py` | Any (opt-in) | Rewrites bare `"com.whatsapp"` const-strings passed to `setPackage`, `setClassName`, `ComponentName.<init>`, etc. Required for WA 2.26.20.72+ where the EULA flow hardcodes `setPackage("com.whatsapp")` |
+
+To add patches for a new app, create `patches/<app-name>.py` that accepts three args: `<decompiled_dir> <original_pkg> <new_pkg>`.
 
 ## Private Space Install (Rooted Pixel)
 
-```bash
-# Via script
-./clone-factory.sh whatsapp.xapk 3 --install --private-space
+Private Space runs as a separate Android user (typically user 10). To install clones there:
 
-# Manual
-adb push output/whatsapp-clone1.apk /data/local/tmp/c.apk
+```bash
+# Via the script
+./clone-factory.sh --app whatsapp --input WhatsApp.xapk --count 3 --install --private-space 10
+
+# Manual single APK
+adb push output/whatsapp/whatsapp_clone1_signed.apk /data/local/tmp/c.apk
 adb shell su -c 'pm install --user 10 /data/local/tmp/c.apk'
 ```
 
-## Adding New App Targets
-
-The script auto-detects any package name and works generically. To add a first-class target with a custom display name and output prefix, edit the `APP PROFILES` section in `clone-factory.sh`:
-
+Find your Private Space user ID:
 ```bash
-# ---- ADD NEW APP TARGETS HERE ----------------------------
-com.example.app)
-  APP_NAME="Example App"
-  APP_PREFIX="example"
-  APP_NOTES="any special notes"
-  ;;
-# ----------------------------------------------------------
+adb shell pm list users
+# Look for "Private space" — usually UserInfo{10:Private space:...}
 ```
-
-## App-Specific Notes
-
-### WhatsApp / WhatsApp Business
-- SecurePendingIntent patch applied automatically (exact WhatsApp patterns + generic regex fallback)
-- Smali class references are **not** renamed — only the manifest package name changes
-- Each clone gets its own registration — use a different phone number per clone
-
-### Tinder
-- No SecurePendingIntent issues — no `patches/tinder.py` needed
-- **APKMirror variant matters**: grab the **arm64-v8a** or **universal** XAPK. The default 32-bit-only build will fail with `INSTALL_FAILED_NO_MATCHING_ABIS` on any Pixel from the Pixel 7 / Tensor G2 onward (64-bit only, no 32-bit fallback). See Troubleshooting below.
-- Google Sign-In will not work on clones (OAuth client ID is bound to `com.tinder` + Tinder's release signing key) — use phone/email login
-- FaceTec liveness SDK uses native C++ — cannot be hooked via Java/Xposed
-- Add cloned package names to Magisk DenyList if on a rooted device
-
-### General
-- **Never rename Smali class references** — Android uses the manifest package for identity, internal code references the original package
-- First test `clone1` manually for any new app before batch-building
-- Push notifications won't work on clones (Firebase `google_app_id` is tied to original package)
-- Watch for: certificate pinning, Firebase init crashes, GMS `app_id` checks
 
 ## Troubleshooting
 
-### `INSTALL_FAILED_NO_MATCHING_ABIS` (res=-113)
+### `INSTALL_FAILED_NO_MATCHING_ABIS`
 
-The APK's native libraries don't match the device's CPU architecture. Almost always caused by downloading the wrong XAPK variant from APKMirror — typically grabbing the 32-bit (`armeabi-v7a`) build for a 64-bit-only Pixel (Pixel 7 and newer have dropped 32-bit support).
-
-**Diagnose in 30 seconds:**
+The APK's native libraries don't match the device CPU. Usually caused by downloading the wrong XAPK variant — grabbing 32-bit (`armeabi-v7a`) for a 64-bit-only device (Pixel 7+ dropped 32-bit).
 
 ```bash
-# What ABIs are in your cloned APK?
+# Check what ABIs are in the built APK
 unzip -l output/tinder/tinder_clone1_signed.apk | awk '/lib\// {print $4}' | cut -d/ -f1-2 | sort -u
 
-# What ABIs does the device support?
+# Check what the device supports
 adb shell getprop ro.product.cpu.abilist
 ```
 
-| First command output | Diagnosis |
-|---|---|
-| `lib/armeabi-v7a` only | Wrong XAPK variant — redownload the arm64-v8a build |
-| `lib/arm64-v8a` (or both) | APK is fine; check device ABI list above |
-| No `lib/` lines | apktool dropped libs during rebuild — open an issue with the app name |
-
-**Fix:** redownload from APKMirror, filtering for variant **arm64-v8a** or **universal**:
-
-```bash
-rm -rf work/<app> output/<app>
-./clone-factory.sh --app <app> --input <new>.xapk --count <n>
-```
-
-### `Error: Invalid or corrupt jarfile ... APKEditor.jar`
-
-`prepare.sh` was interrupted during the APKEditor download, or wget timed out and left a partial file. As of v2.2, `prepare.sh` validates the JAR with `unzip -t` and re-downloads if corrupt, and `clone-factory.sh` refuses to start without a valid JAR.
-
-**Manual fix:**
-
-```bash
-rm -f APKEditor.jar
-wget https://github.com/REAndroid/APKEditor/releases/latest/download/APKEditor.jar
-unzip -t APKEditor.jar | tail -1   # should say "No errors detected"
-ls -lh APKEditor.jar               # should be ~3–5 MB, not kilobytes
-```
-
-If wget keeps failing:
-
-```bash
-curl -L -o APKEditor.jar \
-  https://github.com/REAndroid/APKEditor/releases/latest/download/APKEditor.jar
-```
-
-### Clone factory "merges" but produces no merged.apk
-
-Pre-v2.2 bug — the merge pipeline used `... | grep -E "Error|Warning" || true`, which masked APKEditor failures because grep exited 0 whenever it matched the word "Error" in stderr. v2.2 adds `set -o pipefail` and an explicit `[ -s "$MERGED_APK" ]` post-check that fails the build immediately on empty output.
-
-If you're on an older version, the symptom looks like:
-
-```
-[•] Merging 20 splits...
-Error: Invalid or corrupt jarfile /home/.../APKEditor.jar
-du: cannot access '.../merged.apk': No such file or directory
-[✓] Merged:                              ← false success
-...
-Input file (.../merged.apk) was not found or was not readable.
-```
-
-Upgrade to v2.2 or backport these two changes to `clone-factory.sh`:
-
-```bash
-set -o pipefail                                              # near top, after set -e
-unzip -t "$APK_EDITOR" &>/dev/null || error "..."            # before java -jar
-[ -s "$MERGED_APK" ] || error "Merge produced no output..." # after java -jar
-```
+**Fix:** re-download the **arm64-v8a** or **universal** variant from APKMirror/APKPure, delete `work/<app>/` and `output/<app>/`, and rebuild.
 
 ### `INSTALL_FAILED_DUPLICATE_PERMISSION`
 
-A previous clone of the same source app left a `<permission>` declaration on the device, and the new clone declares the same one. The manifest patcher already strips `<permission>` tags, but make sure you're on v1.2 or newer:
+A previous clone left a custom permission on the device. The script already strips `<permission>` declarations, but if you hit this on an older build:
 
 ```bash
-adb shell pm list packages | grep <original_pkg>.clone
-adb shell su -c "pm uninstall --user 10 <conflicting.pkg.cloneN>"
+# Find and uninstall the conflicting clone
+adb shell pm list packages | grep clone
+adb uninstall <conflicting.package>
+# Or for Private Space:
+adb shell su -c "pm uninstall --user 10 <conflicting.package>"
 ```
 
-### Clone installs but crashes on launch (Tinder / WhatsApp)
+### `Error: Invalid or corrupt jarfile APKEditor.jar`
 
-Most common causes, in order:
-1. **Firebase `google_app_id` mismatch** — clones can't receive push notifications and may crash if the app aggressively validates the GMS app ID. Mostly harmless beyond losing notifications.
-2. **SecurePendingIntent throws** (WhatsApp only) — should be patched automatically. Run `python3 patches/whatsapp.py --probe work/whatsapp/clone1` to confirm anchors were found.
-3. **Root detection** — add the clone package to Magisk DenyList: `Magisk app → Settings → DenyList → Configure DenyList → search for clone package`.
-4. **Certificate pinning** — affects login/network only, not launch. If you see SSL errors in `adb logcat`, the app has cert pinning and needs separate handling (out of scope for the factory).
-
-### `prepare.sh: command not found`
-
-You're missing the leading `./`. Bash won't search the current directory by default:
+The download was interrupted. As of v2.2, `prepare.sh` validates the JAR and re-downloads automatically:
 
 ```bash
-./prepare.sh           # ✓
-prepare.sh             # ✗ command not found
-bash prepare.sh        # ✓ alternative
+rm -f APKEditor.jar
+./prepare.sh
 ```
+
+### Clone installs but crashes on launch
+
+Common causes:
+1. **Root detection** — add the clone package to Magisk DenyList
+2. **SecurePendingIntent** (WhatsApp) — should auto-patch. Check with: `grep -r "SecurePendingIntent" work/<app>/clone1/smali*/`
+3. **Hardcoded package strings** (WhatsApp 2.26.20.72+) — rebuild with `--rewrite-string-literals`
+4. **Firebase crash** — clones can't receive push notifications (expected; usually non-fatal)
+5. **Certificate pinning** — affects network calls only, not launch
+
+### Google Sign-In doesn't work (Tinder)
+
+Expected. OAuth client IDs are bound to `com.tinder` + Tinder's release signing certificate. Clones have a different package name and signing key. Use phone/email login instead.
 
 ## Output Structure
 
 ```
-.
-├── clone-factory.sh
-├── clone-key.jks                    # auto-generated signing keystore
-├── WhatsApp_merged.apk              # kept for reuse (from .xapk/.apkm input)
-├── output/
-│   ├── whatsapp-clone1.apk
-│   ├── whatsapp-clone2.apk
-│   └── ...
-├── logs/
-│   ├── changelog.log                # persistent build history
-│   ├── whatsapp-clone1.log          # per-clone build log
-│   └── ...
-└── .download-cache/                 # cached APK downloads
+App-Cloner/
+├── clone-factory.sh          # main script
+├── prepare.sh                # one-time setup
+├── versions.json             # build history (auto-updated)
+├── patches/
+│   ├── whatsapp.py           # WhatsApp smali patches
+│   ├── whatsapp_business.py  # symlink → whatsapp.py
+│   └── rewrite_string_literals.py
+├── work/                     # intermediate build files (gitignored)
+│   └── <app>/
+│       ├── bundle/           # extracted XAPK splits
+│       ├── merged.apk        # merged single APK
+│       └── clone<N>/         # decompiled + patched per clone
+└── output/                   # final signed APKs (gitignored)
+    └── <app>/
+        └── <app>_clone<N>_signed.apk
 ```
 
 ## Version History
 
 | Version | Changes |
 |---------|---------|
-| v2.2 | **Hardening release**: `set -o pipefail` in clone-factory, APKEditor.jar integrity check via `unzip -t` in both prepare.sh and clone-factory.sh, post-merge `[ -s "$MERGED_APK" ]` guard, multi-ABI `.so` re-injection loop (arm64-v8a / armeabi-v7a / x86_64 / x86), Tinder troubleshooting docs, automatic re-download of corrupt APKEditor.jar |
-| v2.1 | apktool 3.x compatibility (DUMMYVAL format widening, foregroundServiceType hex stripping) |
-| v2.0 | Error handling (traps/rollback/resume), dry-run, parallel builds, auto-download helper, version detection, changelog logging, extensible app profiles |
-| v1.5 | WhatsApp Business support, generic SecurePendingIntent patching, merged APK reuse |
-| v1.4 | `--start`/`--count` for building specific clone ranges |
-| v1.3 | Switch to apktool for decompile/rebuild (APKEditor merge only) |
+| v2.4 | Restored `--start` flag for clone range (was present in v1.5, lost in v2.x rewrite) |
+| v2.3 | `--rewrite-string-literals`: targeted const-string rewrite for WA 2.26.20.72+ EULA SecurityException |
+| v2.2 | Hardening: `set -o pipefail`, APKEditor.jar integrity check, post-merge output guard, multi-ABI `.so` re-injection, DUMMYVAL format widening, foregroundServiceType hex stripping |
+| v1.5 | WhatsApp Business support, `--start`/`--count` range, generic SecurePendingIntent patching |
+| v1.3 | Switch to apktool for decompile/rebuild (APKEditor for merge only) |
 | v1.2 | Samsung multiwindow cleanup, duplicate permission removal |
-| v1.1 | `.so` injection with `zip -0` |
+| v1.1 | Uncompressed `.so` injection with `zip -0` |
 | v1.0 | Basic clone: manifest patch + rebuild |
 
 ## Related Projects
 
 - [whatsapp-clone-builder](https://github.com/fdavids77/whatsapp-clone-builder) — WhatsApp-specific clone builder (predecessor)
-- [PrivateSpaceUnlock](https://github.com/fdavids77/PrivateSpaceUnlock) — Quick Settings tile to unlock Private Space
+- [PrivateSpaceMod](https://github.com/fdavids77/PrivateSpaceMod) — Magisk+LSPosed module for Private Space unlock and hiding
 - [PSLabelHider](https://github.com/fdavids77/PSLabelHider) — LSPosed module to hide Private Space UI elements
 
 ## License
