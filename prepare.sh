@@ -42,8 +42,17 @@ if [ ! -f "$APK_EDITOR" ] || ! unzip -t "$APK_EDITOR" &>/dev/null; then
     echo "  ! Existing APKEditor.jar is corrupt ($(du -h "$APK_EDITOR" | cut -f1)) — re-downloading"
     rm -f "$APK_EDITOR"
   }
+  # Fetch latest version tag, then download the versioned asset
+  APKE_TAG=$(curl -sI "https://github.com/REAndroid/APKEditor/releases/latest" 2>/dev/null \
+    | grep -i "^location:" | grep -oP 'V[\d.]+' | head -1)
+  APKE_VER="${APKE_TAG#V}"
+  if [ -z "$APKE_VER" ]; then
+    echo "  ✗ Could not detect latest APKEditor version."
+    exit 1
+  fi
+  echo "  Downloading APKEditor $APKE_TAG..."
   wget --show-progress -q \
-    https://github.com/REAndroid/APKEditor/releases/latest/download/APKEditor.jar \
+    "https://github.com/REAndroid/APKEditor/releases/download/${APKE_TAG}/APKEditor-${APKE_VER}.jar" \
     -O "$APK_EDITOR" || {
       echo "  ✗ Download failed. Check connectivity and rerun."
       exit 1
